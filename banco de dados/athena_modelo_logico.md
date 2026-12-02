@@ -32,6 +32,11 @@ historico_execucoes(id, aluno_id, ficha_id, exercicio_id,
 ```
 
 O e-mail da conta fica em `auth.users.email`; `perfis` não possui coluna `email`.
+Observações sobre o esquema:
+
+- `fichas_treino.dia_semana` é opcional: `NULL` representa treino livre/rotativo (sem dia fixo).
+- Um aluno pode ter várias fichas com `ativa = true` ao mesmo tempo.
+- `historico_execucoes` não tem coluna `concluido`: a própria linha já representa o exercício concluído.
 
 ## 2. Cardinalidades
 
@@ -99,6 +104,7 @@ create table exercicios (
   unique (ficha_id, ordem)
 );
 
+-- Não há coluna "concluido": a existência da linha já indica conclusão.
 create table historico_execucoes (
   id              uuid primary key default gen_random_uuid(),
   aluno_id        uuid not null references alunos(perfil_id) on delete cascade,
