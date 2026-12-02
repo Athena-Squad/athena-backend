@@ -15,7 +15,8 @@ alunos(perfil_id, professor_id, objetivo)
   perfil_id → perfis.id
   professor_id → professores.perfil_id
 
-fichas_treino(id, aluno_id, professor_id, titulo, ativa, criado_em)
+fichas_treino(id, aluno_id, professor_id, titulo, ativa, dia_semana, ordem,
+              criado_em)
   aluno_id → alunos.perfil_id
   professor_id → professores.perfil_id
 
@@ -24,11 +25,18 @@ exercicios(id, ficha_id, nome, series, repeticoes, ordem,
   ficha_id → fichas_treino.id
 
 historico_execucoes(id, aluno_id, ficha_id, exercicio_id,
-                    nome_exercicio, data_execucao, feedback_fadiga)
+                    nome_exercicio, data_execucao, carga_realizada,
+                    series_concluidas, feedback_fadiga)
   aluno_id → alunos.perfil_id
   ficha_id → fichas_treino.id
   exercicio_id → exercicios.id
 ```
+
+Observações sobre o esquema:
+
+- `fichas_treino.dia_semana` é opcional: `NULL` representa treino livre/rotativo (sem dia fixo).
+- Um aluno pode ter várias fichas com `ativa = true` ao mesmo tempo.
+- `historico_execucoes` não tem coluna `concluido`: a própria linha já representa o exercício concluído.
 
 ## 2. Cardinalidades
 
@@ -76,12 +84,16 @@ create table fichas_treino (
   professor_id uuid not null references professores(perfil_id),
   titulo       text not null,
   ativa        boolean not null default false,
+  -- NULL = treino livre/rotativo (sem dia fixo)
+  dia_semana   text check (dia_semana in
+                 ('domingo', 'segunda', 'terca', 'quarta',
+                  'quinta', 'sexta', 'sabado')),
+  ordem        smallint not null default 1,
   criado_em    timestamptz not null default now()
 );
 
--- No máximo uma ficha ativa por aluno (RF04)
-create unique index uq_ficha_ativa_por_aluno
-  on fichas_treino (aluno_id) where ativa;
+-- Sem índice único de ficha ativa: um aluno pode ter várias fichas
+-- com ativa = true ao mesmo tempo (uq_ficha_ativa_por_aluno foi removido).
 
 create table exercicios (
   id                 uuid primary key default gen_random_uuid(),
@@ -95,22 +107,25 @@ create table exercicios (
   unique (ficha_id, ordem)
 );
 
+-- Não há coluna "concluido": a existência da linha já indica conclusão.
 create table historico_execucoes (
-  id              uuid primary key default gen_random_uuid(),
-  aluno_id        uuid not null references alunos(perfil_id) on delete cascade,
-  ficha_id        uuid references fichas_treino(id) on delete set null,
-  exercicio_id    uuid references exercicios(id) on delete set null,
-  nome_exercicio  text not null,
-  data_execucao   date not null default current_date,
-  feedback_fadiga text,
+  id                uuid primary key default gen_random_uuid(),
+  aluno_id          uuid not null references alunos(perfil_id) on delete cascade,
+  ficha_id          uuid references fichas_treino(id) on delete set null,
+  exercicio_id      uuid references exercicios(id) on delete set null,
+  nome_exercicio    text not null,
+  data_execucao     date not null default current_date,
+  carga_realizada   numeric(6,2),
+  series_concluidas smallint,
+  feedback_fadiga   text,
   unique (aluno_id, exercicio_id, data_execucao)
 );
 ```
 
 ## 4. Pontos a definir na implementação
 
-1. **Criação do perfil no cadastro (RF01):** trigger em `auth.users` ou `insert` feito pelo front após o `signUp`. Se usar trigger, defina `tipo_perfil` como `'aluno'` no próprio trigger; não confie em `tipo_perfil` recebido em `raw_user_meta_data`.
+1. **Criação do perfil no cadastro (RF01):** já ocorre via trigger em `auth.users`, pela função `provision_auth_user()`. O trigger define `tipo_perfil` como `'aluno'`; não confie em `tipo_perfil` recebido em `raw_user_meta_data`.
 2. **Segurança do `tipo_perfil`:** a política permite que o próprio usuário crie apenas perfil de aluno; os privilégios de coluna permitem atualizar somente `nome_completo`.
-3. **RLS (RNF04):** as políticas em `policies/athena_rls.sql` ligam `auth.uid()` a `perfis.auth_id`. O aluno lê apenas os próprios dados e registra execução de exercícios das próprias fichas. O professor lê seus alunos vinculados e faz `insert`, `update` e `delete` em fichas e exercícios desses alunos.
-4. **Provisionamento:** perfis de professor e vínculo entre aluno e professor são operações administrativas feitas por processo confiável com `service_role`; essa chave nunca deve ser usada no front-end.
-5. **Padronização de nomes:** o diagrama de classes mistura "Registro" e "Registrar" (`consolidarRegisto()`, `registarExecucao()`). Vale uniformizar.
+3. **RLS (RNF04):** as políticas em `policies/athena_rls_2.sql` ligam `auth.uid()` a `perfis.auth_id`. O aluno lê apenas os próprios dados e registra execução de exercícios das próprias fichas. O professor lê seus alunos vinculados, além dos alunos sem professor (`professor_id IS NULL`), e faz `insert`, `update` e `delete` em fichas e exercícios dos alunos vinculados a ele.
+4. **Vínculo entre aluno e professor:** não exige mais `service_role`. O professor autenticado lê os alunos com `professor_id IS NULL` e assume o vínculo (grava o próprio id em `professor_id`) ou o desfaz (volta para `NULL`), tudo controlado pelas políticas de RLS. O **provisionamento de perfis de professor** continua sendo uma operação administrativa feita por processo confiável com `service_role`; essa chave nunca deve ser usada no front-end.
+5. **Padronização de nomes:** o diagrama de classes mistura "Registro" e "Registrar" (`consolidarRegisto()`, `registarExecucao()`). Vale uniformizar.s
