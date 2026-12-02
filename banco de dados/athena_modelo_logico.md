@@ -5,7 +5,7 @@ SGBD: PostgreSQL (Supabase). Notação: `tabela(campos)` seguida das chaves estr
 ## 1. Esquema relacional
 
 ```
-perfis(id, auth_id, nome_completo, email, tipo_perfil, criado_em)
+perfis(id, auth_id, nome_completo, tipo_perfil, criado_em)
   auth_id → auth.users.id
 
 professores(perfil_id, cref)
@@ -15,7 +15,7 @@ alunos(perfil_id, professor_id, objetivo)
   perfil_id → perfis.id
   professor_id → professores.perfil_id
 
-fichas_treino(id, aluno_id, professor_id, titulo, ativa, criado_em)
+fichas_treino(id, aluno_id, professor_id, titulo, ativa, dia_semana, ordem, criado_em)
   aluno_id → alunos.perfil_id
   professor_id → professores.perfil_id
 
@@ -24,11 +24,14 @@ exercicios(id, ficha_id, nome, series, repeticoes, ordem,
   ficha_id → fichas_treino.id
 
 historico_execucoes(id, aluno_id, ficha_id, exercicio_id,
-                    nome_exercicio, data_execucao, feedback_fadiga)
+                    nome_exercicio, data_execucao, feedback_fadiga,
+                    carga_realizada, series_concluidas)
   aluno_id → alunos.perfil_id
   ficha_id → fichas_treino.id
   exercicio_id → exercicios.id
 ```
+
+O e-mail da conta fica em `auth.users.email`; `perfis` não possui coluna `email`.
 
 ## 2. Cardinalidades
 
@@ -54,7 +57,6 @@ create table perfis (
   id            uuid primary key default gen_random_uuid(),
   auth_id       uuid not null unique references auth.users(id) on delete cascade,
   nome_completo text not null,
-  email         text not null unique,
   tipo_perfil   tipo_perfil not null,
   criado_em     timestamptz not null default now()
 );
@@ -76,12 +78,14 @@ create table fichas_treino (
   professor_id uuid not null references professores(perfil_id),
   titulo       text not null,
   ativa        boolean not null default false,
-  criado_em    timestamptz not null default now()
+  criado_em    timestamptz not null default now(),
+  dia_semana   text check (
+    dia_semana is null or dia_semana in (
+      'domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'
+    )
+  ),
+  ordem        smallint not null default 1
 );
-
--- No máximo uma ficha ativa por aluno (RF04)
-create unique index uq_ficha_ativa_por_aluno
-  on fichas_treino (aluno_id) where ativa;
 
 create table exercicios (
   id                 uuid primary key default gen_random_uuid(),
@@ -103,13 +107,16 @@ create table historico_execucoes (
   nome_exercicio  text not null,
   data_execucao   date not null default current_date,
   feedback_fadiga text,
+  carga_realizada numeric(6,2),
+  series_concluidas smallint,
   unique (aluno_id, exercicio_id, data_execucao)
 );
 ```
 
 ## 4. Pontos a definir na implementação
 
-1. **Criação do perfil no cadastro (RF01):** trigger em `auth.users` que insere em `perfis` a partir do `raw_user_meta_data`, ou `insert` feito pelo front após o `signUp`. O trigger é preferível, porque o RNF04 pede que as regras fiquem no banco.
-2. **Segurança do `tipo_perfil`:** o RLS deve impedir que o usuário escolha ou altere o próprio tipo de perfil para `professor`.
-3. **RLS (RNF04):** as políticas usam `auth.uid()` ligado a `perfis.auth_id`. O aluno lê apenas as próprias fichas e histórico. Somente professor faz `insert`, `update` e `delete` em `fichas_treino` e `exercicios` dos seus alunos.
-4. **Padronização de nomes:** o diagrama de classes mistura "Registro" e "Registrar" (`consolidarRegisto()`, `registarExecucao()`). Vale uniformizar.
+1. **Criação do perfil no cadastro (RF01 / RNF04):** a trigger `on_auth_user_created` em `auth.users` lê `nome_completo`, `tipo_perfil` e, para professores, `cref` de `raw_user_meta_data`. Ela cria o registro em `perfis` e o subtipo `professores` na mesma transação. O tipo padrão é `'aluno'`; para evitar elevação de privilégio por metadados enviados pelo cliente, professor só é provisionado quando `tipo_perfil='professor'` também está em `raw_app_meta_data`, definido por processo confiável.
+2. **Segurança do `tipo_perfil`:** a trigger cria o perfil usando metadados confiáveis para o papel de professor; os privilégios de coluna permitem atualizar somente `nome_completo`.
+3. **RLS (RNF04):** as políticas em `policies/athena_rls_2.sql` ligam `auth.uid()` a `perfis.auth_id`. O aluno lê apenas os próprios dados e registra execução de exercícios das próprias fichas. O professor lê alunos vinculados e sem professor, e faz `insert`, `update` e `delete` em fichas e exercícios desses alunos.
+4. **Provisionamento:** a trigger provisiona os perfis e os registros de professor; o vínculo e desvínculo de alunos podem ser feitos pelo professor autenticado via RLS. O provisionamento confiável de professores exige metadados de aplicação confiáveis e pode usar `service_role`. Essa chave nunca deve ser usada no front-end.
+5. **Padronização de nomes:** o diagrama de classes mistura "Registro" e "Registrar" (`consolidarRegisto()`, `registarExecucao()`). Vale uniformizar.
