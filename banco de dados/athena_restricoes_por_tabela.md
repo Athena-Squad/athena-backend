@@ -4,6 +4,13 @@
 
 Este documento descreve, tabela por tabela, quais campos são **obrigatórios (NOT NULL)**, quais são **únicos (UNIQUE)** e quais são **chaves estrangeiras (FK)**. A tabela `auth.users` é gerenciada pelo Supabase Auth e aparece apenas como referência. Todas as tabelas de negócio ficam no schema `public`.
 
+- **Ligação com a autenticação:** `perfis.auth_id` referencia `auth.users(id)` com `ON DELETE CASCADE`. A relação é 1:1, garantida por `UNIQUE`. O `id` próprio de `perfis` foi mantido porque o diagrama de classes tem `id` e `auth_id` como atributos separados.
+- **Herança `Perfil` → `Professor` / `Aluno`:** uma tabela por subtipo. A PK de cada subtipo é também FK para `perfis`. Isso permite `cref NOT NULL` para professores sem deixar colunas nulas para alunos.
+- **`alunos.professor_id` é opcional:** o aluno se cadastra sozinho (RF01) e só depois é vinculado por um professor (RF02).
+- **Múltiplas fichas ativas:** cada ficha pode ser associada opcionalmente a um dia da semana e ordenada dentro da lista de fichas.
+- **Histórico no nível do exercício:** o diagrama de atividades marca "concluído" exercício a exercício (RF05). A frequência (RF06) sai de `COUNT(DISTINCT data_execucao)`.
+- **Preservação do histórico:** se uma ficha for excluída (RF03), `ficha_id` e `exercicio_id` do histórico viram `NULL` (`ON DELETE SET NULL`) e `nome_exercicio` guarda uma cópia do nome.
+
 ## Legenda
 
 | Termo | Significado |
@@ -28,7 +35,6 @@ Centraliza os dados dos usuários autenticados no sistema. O perfil é criado au
 | `id` | uuid | Sim | Sim (PK) | — | Gerado automaticamente (`gen_random_uuid()`). |
 | `auth_id` | uuid | Sim | Sim | `auth.users(id)` | Liga o perfil ao login do Supabase Auth (relação 1:1). |
 | `nome_completo` | text | Sim | — | — | Nome completo do usuário. |
-| `email` | text | Sim | Sim | — | Não pode haver dois perfis com o mesmo e-mail. |
 | `tipo_perfil` | enum (`professor`, `aluno`) | Sim | — | — | Define o nível de acesso (RF01). |
 | `criado_em` | timestamptz | Sim | — | — | Padrão: `now()`. |
 

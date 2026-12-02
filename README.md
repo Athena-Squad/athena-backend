@@ -51,6 +51,24 @@ $ cd athena-frontend
 2. Clique no botão **"Go Live"** no canto inferior direito (Extensão Live Server).
 3. O projeto rodará em `http://127.0.0.1:5500`.
 
+## 🔐 Segurança do banco (RLS)
+No Supabase, aplique primeiro o SQL de criação das tabelas descrito em
+[`banco de dados/athena_modelo_logico.md`](./banco%20de%20dados/athena_modelo_logico.md)
+e depois execute a migration
+[`migrations/20261202133713_fichas_e_historico.sql`](./migrations/20261202133713_fichas_e_historico.sql)
+e [`policies/athena_rls_2.sql`](./policies/athena_rls_2.sql) no SQL Editor.
+
+As políticas dão acesso aos alunos apenas aos próprios dados e aos professores
+aos alunos vinculados ou ainda sem professor, para permitir o vínculo, além do
+histórico dos alunos vinculados. A trigger
+`on_auth_user_created` provisiona `perfis` e, para professores, `professores`
+a partir de `raw_user_meta_data`. Para impedir que o usuário se atribua o papel
+de professor no cadastro, a trigger exige que `tipo_perfil='professor'` também
+esteja em `raw_app_meta_data`, definido por processo confiável. Apenas o
+provisionamento de professores depende de um processo confiável; o vínculo e
+desvínculo de alunos podem ser feitos diretamente pelo professor autenticado
+via RLS. Nunca exponha a chave `service_role` no front-end.
+
 ## 👨‍💻 Autores e Contribuições
 Este projeto está sendo desenvolvido em Sprints ágeis pela equipe de Engenharia.
 * **UI/UX e Telas:** Prototipação e design de interfaces implementados por Danilo.
